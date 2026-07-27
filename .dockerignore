@@ -1,0 +1,16 @@
+# Required entries
+.env
+.env.*
+.git
+.gitignore
+tests/
+docs/
+__pycache__/
+
+# Safe to exclude from the image (never needed at runtime)
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

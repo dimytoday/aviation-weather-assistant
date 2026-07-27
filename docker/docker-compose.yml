@@ -1,0 +1,76 @@
+# Dev-oriented compose (§11): db + one-shot migrate + api + bot.
+# Run from the project root: docker-compose -f docker/docker-compose.yml up --build
+# The DATABASE_URL override points the app services at the `db` service host,
+# overriding the localhost value a host-side .env uses.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: aviation
+      POSTGRES_PASSWORD: aviation
+      POSTGRES_DB: aviation_weather
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # scripts here run only on the first (empty-volume) init
+      - ./init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aviation -d aviation_weather"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    command: ["alembic", "upgrade", "head"]
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aviation:aviation@db:5432/aviation_weather
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: api
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aviation:aviation@db:5432/aviation_weather
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: bot
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aviation:aviation@db:5432/aviation_weather
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # dev mode → polling, which has no HTTP port, so no healthcheck here
+    restart: unless-stopped
+
+volumes:
+  pgdata:
